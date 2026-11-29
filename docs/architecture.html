@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Guard</title>
+  <style>
+    * { box-sizing: border-box; }
+    :root { color: #19243a; background: #f4f6fb; font: 16px/1.6 "Hiragino Sans", "Yu Gothic", system-ui, sans-serif; }
+    body { margin: 0; }
+    main { max-width: 920px; margin: auto; padding: clamp(1.5rem, 7vw, 4.75rem) clamp(1rem, 4vw, 2rem); }
+    h1, h2, p, figure, dl, dd { margin: 0; }
+    h1 { font: 700 clamp(2rem, 6vw, 3.15rem)/1.12 ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: -.055em; }
+    .subtitle { margin-top: .25rem; color: #48566c; font-size: .94rem; }
+    a { color: #2645b4; text-underline-offset: .18em; }
+    :focus-visible { outline: 3px solid #5271d5; outline-offset: 3px; }
+    .link { margin-top: 1rem; font-size: .9rem; }
+    .modules { margin-top: 1.35rem; }
+    .modules h2 { font-size: 1.05rem; margin-bottom: .35rem; }
+    .module-list div {
+      display: grid; grid-template-columns: 6.5rem minmax(0, 1fr); gap: .6rem;
+      padding: .3rem 0; border-bottom: 1px solid #d5deec;
+    }
+    .module-list dt { font-size: .87rem; font-weight: 700; }
+    .module-list dd { font-size: .87rem; }
+    .candidate { margin-top: .55rem; font-size: .87rem; }
+    .flow {
+      --line: #879ab7;
+      --branch: 3rem;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 2.5rem minmax(0, 1.28fr) minmax(0, 1.32fr);
+      align-items: center;
+      margin-top: 1.2rem;
+      padding: clamp(.7rem, 3vw, 1.4rem);
+      border: 1px solid #d5deec;
+      border-radius: .8rem;
+      background: #fff;
+    }
+    .node { padding: .65rem .85rem; }
+    .node strong, .node span { display: block; }
+    .node span, dd { font-size: .83rem; }
+    .pi { border: 1px solid #ccd8eb; border-radius: .45rem; }
+    .pi span, dd { color: #48566c; }
+    .judge { position: relative; border-radius: .45rem; background: #20355f; color: #fff; }
+    .judge span { color: #e3eaff; }
+    .arrow { height: 1px; background: var(--line); position: relative; }
+    .arrow::after {
+      content: ""; position: absolute; right: 2px; top: -4px; width: 7px; height: 7px;
+      border-top: 1px solid var(--line); border-right: 1px solid var(--line); transform: rotate(45deg);
+    }
+    .judge::after, .outcome::before {
+      content: ""; position: absolute; top: 50%; width: calc(var(--branch) / 2);
+      border-top: 1px solid var(--line);
+    }
+    .judge::after { left: 100%; }
+    .outcomes {
+      display: grid; grid-template-rows: repeat(3, 1fr);
+      position: relative; margin-left: var(--branch);
+    }
+    .outcomes::before {
+      content: ""; position: absolute; inset-block: calc(100% / 6);
+      left: calc(var(--branch) / -2); border-left: 1px solid var(--line);
+    }
+    .outcome {
+      display: grid; align-content: center; position: relative; margin-block: .22rem;
+      padding: .38rem .62rem; border-radius: .3rem; background: var(--wash);
+    }
+    .outcome::before { left: calc(var(--branch) / -2); }
+    .outcome dt { color: var(--label); font-weight: 700; }
+    .allow { --wash: #e8f6ef; --label: #155941; }
+    .confirm { --wash: #fff2dc; --label: #704b19; }
+    .block { --wash: #fbeef0; --label: #873c4d; }
+    @media (max-width: 690px) {
+      .flow { --branch: 1.6rem; grid-template-columns: minmax(0, 1fr); align-items: stretch; }
+      .arrow { height: 1.35rem; width: 1px; justify-self: center; }
+      .arrow::after { top: auto; left: -3px; bottom: 3px; right: auto; transform: rotate(135deg); }
+      .judge::after { display: none; }
+      .outcomes { margin-top: .9rem; }
+      .outcomes::before { top: -.9rem; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1 id="overview">Guard</h1>
+    <p class="subtitle" id="flow-label">ツール実行前の判定</p>
+    <figure class="flow" aria-labelledby="flow-label">
+      <div class="node pi"><strong>Pi</strong><span>ツールを要求する</span></div>
+      <span class="arrow" aria-hidden="true"></span>
+      <div class="node judge"><strong>Guard</strong><span>ユーザーに代わってツールの実行可否を決める</span></div>
+      <dl class="outcomes">
+        <div class="outcome allow"><dt>許可</dt><dd>Pi が実行する</dd></div>
+        <div class="outcome confirm"><dt>確認</dt><dd>今回の実行をユーザーに聞く</dd></div>
+        <div class="outcome block"><dt>ブロック</dt><dd>Pi が実行を止める</dd></div>
+      </dl>
+    </figure>
+    <section class="modules" aria-labelledby="modules-label">
+      <h2 id="modules-label">モジュールごとの役割</h2>
+      <dl class="module-list">
+        <div><dt>代理承認</dt><dd><a href="../guard/approval/service/approval.ts">approval</a> がユーザーの依頼とツール呼び出しを見て、実行可否を決める。本人の判断が必要なときは確認する。</dd></div>
+        <div><dt>監査記録</dt><dd><a href="../guard/audit/service.ts">audit</a> が確定結果を保存し、<code>/guard log</code> に渡す。</dd></div>
+        <div><dt>共通処理</dt><dd><code>lib</code> に Pi 連携、設定ファイルの読み込み、API 通信、シェル解析などを置く。</dd></div>
+      </dl>
+      <p class="candidate"><a href="../guard/index.ts">index.ts</a> が Pi のイベントとコマンドを各処理につなぎます。</p>
+    </section>
+    <p class="link"><a href="code-tour.html">コードツアーを読む</a></p>
+  </main>
+</body>
+</html>

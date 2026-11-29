@@ -11,5 +11,5 @@
     "skipLibCheck": true,
     "types": ["node"]
   },
-  "include": ["extensions/**/*.ts", "test/**/*.ts", "tests/**/*.ts"]
+  "include": ["guard/**/*.ts", "integration/**/*.ts", "e2e/**/*.ts"]
 }

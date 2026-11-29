@@ -16,12 +16,12 @@ const files = new Set(packed[0].files.map(({ path }) => path));
 function sourceFiles(dir) {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     if ([".DS_Store", ".npmignore", ".gitignore", ".npmrc", "npm-debug.log", ".git", ".svn", ".hg", "CVS"].includes(entry.name) ||
-        entry.name.startsWith("._") || /^\..*\.swp$/.test(entry.name)) return [];
+        /\.(?:test|fixture)\.ts$/.test(entry.name) || entry.name.startsWith("._") || /^\..*\.swp$/.test(entry.name)) return [];
     const path = posix.join(dir, entry.name);
     return entry.isDirectory() ? sourceFiles(path) : [path];
   });
 }
-const required = ["package.json", "README.md", "LICENSE", ...manifest.pi.extensions.map((path) => path.replace(/^\.\//, "")), ...sourceFiles("extensions")];
+const required = ["package.json", "README.md", "LICENSE", ...manifest.pi.extensions.map((path) => path.replace(/^\.\//, "")), ...sourceFiles("guard")];
 const missing = [...new Set(required)].filter((path) => !files.has(path));
 if (missing.length) {
   throw new Error(`Missing from npm package: ${missing.join(", ")}`);

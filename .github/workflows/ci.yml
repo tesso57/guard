@@ -20,12 +20,8 @@ jobs:
         run: npm run typecheck
       - name: Unused code (knip)
         run: npm run knip
-      - name: Install ripgrep for behavioral tests
-        run: sudo apt-get update && sudo apt-get install -y ripgrep
-      - name: Unit tests
+      - name: Unit and integration tests
         run: npm test
-        env:
-          GUARD_REQUIRE_RG: "1"
       - name: Package contents
         run: npm run check:package
       - name: E2E (real pi, mock model + mock Decisions API)
@@ -57,4 +53,4 @@ jobs:
           node-version-file: .nvmrc
       - run: npm ci --no-audit --no-fund
       - run: npm run check:package
-      - run: node --experimental-strip-types --test tests/package.test.ts
+      - run: node --experimental-strip-types --test integration/package.test.ts

@@ -1,6 +1,5 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
-  "entry": ["extensions/index.ts", "tests/*.test.ts"],
-  "project": ["extensions/**/*.ts", "test/**/*.{ts,mjs}", "tests/**/*.ts"],
-  "ignoreBinaries": ["cc", "mkfifo", "rg"]
+  "entry": ["guard/index.ts", "guard/**/*.test.ts", "integration/*.test.ts", "e2e/*.test.ts"],
+  "project": ["guard/**/*.ts", "integration/**/*.ts", "e2e/**/*.ts"]
 }
