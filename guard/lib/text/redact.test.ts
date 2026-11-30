@@ -30,13 +30,18 @@ test("cookie headers and structured header values are redacted", () => {
 
 test("signed URL capabilities and all userinfo are redacted", () => {
   const secret = "opaque-url-secret";
-  for (const field of ["sig", "signature", "token", "X-Amz-Signature", "X-Goog-Signature", "GoogleAccessId", "Key-Pair-Id"]) {
+  for (const field of ["sig", "signature", "token", "authorization", "aws_secret_access_key", "X-Amz-Signature", "X-Goog-Signature", "GoogleAccessId", "Key-Pair-Id"]) {
     const source = `https://example.test/download?format=zip&${field}=${secret}#section`;
     const output = redactString(source);
     assert.ok(!output.includes(secret), field);
     assert.ok(output.includes("https://example.test/download?format=zip&"), field);
     assert.ok(output.endsWith("#section"), field);
   }
+  assert.equal(
+    redactString(`https://example.test/download?format=zip;token=${secret}#token=${secret}`),
+    "https://example.test/download?format=zip;token=[REDACTED]#token=[REDACTED]",
+  );
+  assert.equal(redactString(`token=[REDACTED]#${secret}`), "token=[REDACTED]");
   assert.equal(
     redactString("https://alice:password@example.test/private?format=zip"),
     "https://[REDACTED]@example.test/private?format=zip",

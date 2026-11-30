@@ -1,4 +1,6 @@
-const PATTERNS: [RegExp, string][] = [
+const REDACTED = "[REDACTED]";
+
+const PATTERNS: [RegExp, string | typeof redactAssignmentValues][] = [
   [/-----BEGIN PGP PRIVATE KEY BLOCK-----[\s\S]*?(-----END PGP PRIVATE KEY BLOCK-----|$)/g, "[REDACTED PGP PRIVATE KEY]"],
   [/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----|$)/g, "[REDACTED PRIVATE KEY]"],
   [/AGE-SECRET-KEY-(?:PQ-)?1[A-Z0-9]{20,}/gi, "[REDACTED age identity]"],
@@ -10,14 +12,14 @@ const PATTERNS: [RegExp, string][] = [
   [/AIza[0-9A-Za-z_-]{35}/g, "[REDACTED google key]"],
   [/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g, "[REDACTED jwt]"],
   [/\b(npm_[A-Za-z0-9]{30,}|glpat-[A-Za-z0-9_-]{20,})/g, "[REDACTED token]"],
-  [/((?:^|[\s;&|])(?:[a-z_][a-z0-9_]*)?(?:password|passwd|passphrase|secret|token|api_?key|access_?key|private_?key|credentials?|authorization|auth)(?:_(?:value|hash|digest))?=)(?:\\[\s\S]|"(?:\\[\s\S]|[^"\\])*(?:"|$)|'(?:\\[\s\S]|[^'\\])*(?:'|$)|[^\s"'\\&;|])+/gi, "$1[REDACTED]"],
+  [/((?:^|[\s;&|])(?:[a-z_][a-z0-9_]*)?(?:password|passwd|passphrase|secret|token|api_?key|access_?key|private_?key|credentials?|authorization|auth)(?:_(?:value|hash|digest))?=)(?:\\[\s\S]|"(?:\\[\s\S]|[^"\\])*(?:"|$)|'(?:\\[\s\S]|[^'\\])*(?:'|$)|[^\s"'\\&;|])+/gi, redactAssignmentValues],
   [/(--(?:[a-z0-9]+[-_])*(?:password|passwd|passphrase|pass|token|secret|api-?key|access-?key|private-?key|credentials?|authorization|auth)(?:[-_](?:value|hash|digest))?(?:=|\s+))(?:\\[\s\S]|"(?:\\[\s\S]|[^"\\])*(?:"|$)|'(?:\\[\s\S]|[^'\\])*(?:'|$)|[^\s"'\\&;|])+/gi, "$1[REDACTED]"],
-  [/(authorization(?:[_-](?:value|hash|digest))?["']?\s*=\s*)(?:\\[\s\S]|"(?:\\[\s\S]|[^"\\])*(?:"|$)|'(?:\\[\s\S]|[^'\\])*(?:'|$)|[^\s"'\\&;|])+/gi, "$1[REDACTED]"],
+  [/(authorization(?:[_-](?:value|hash|digest))?["']?\s*=\s*)(?:\\[\s\S]|"(?:\\[\s\S]|[^"\\])*(?:"|$)|'(?:\\[\s\S]|[^'\\])*(?:'|$)|[^\s"'\\&;|])+/gi, redactAssignmentValues],
   [/((?:password|passwd|passphrase|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credentials?|auth)(?:[_-](?:value|hash|digest))?["']?\s*[:=]\s*)("(?:\\[\s\S]|[^"\\])*(?:"|$)|'(?:\\[\s\S]|[^'\\])*(?:'|$))/gi, '$1"[REDACTED]"'],
-  [/((?:password|passwd|passphrase|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credentials?|auth)(?:[_-](?:value|hash|digest))?["']?\s*[:=]\s*["']?)(?:\\[\s\S]|[^\s"'\\&;|])+/gi, "$1[REDACTED]"],
+  [/((?:password|passwd|passphrase|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credentials?|auth)(?:[_-](?:value|hash|digest))?["']?\s*[:=]\s*["']?)(?:\\[\s\S]|[^\s"'\\&;|])+/gi, redactAssignmentValues],
   [/\b(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{8,}/g, "[REDACTED stripe key]"],
   [/\bhf_[A-Za-z0-9]{20,}/g, "[REDACTED hf token]"],
-  [/(aws_secret_access_key\s*[=: ]\s*)[^\s"']+/gi, "$1[REDACTED]"],
+  [/(aws_secret_access_key\s*[=: ]\s*)[^\s"']+/gi, redactAssignmentValues],
   [/(:\/\/[^\s:/@]+:)[^\s@/]+@/g, "$1[REDACTED]@"],
 ];
 
@@ -62,13 +64,13 @@ function applyRanges(raw: string, ranges: [number, number][]): string {
   let result = "", cursor = 0;
   for (const [start, end] of ranges) {
     if (start < cursor) continue;
-    result += `${raw.slice(cursor, start)}[REDACTED]`;
+    result += raw.slice(cursor, start) + REDACTED;
     cursor = end;
   }
   return result + raw.slice(cursor);
 }
 
-function redactUrl(raw: string): string {
+function urlRedactionRanges(raw: string): [number, number][] | undefined {
   const view = shellView(raw);
   const ranges: [number, number][] = [];
   const schemeMarker = view.text.indexOf("://");
@@ -87,7 +89,7 @@ function redactUrl(raw: string): string {
   }
 
   const queryStart = view.text.indexOf("?", authorityEnd);
-  if (queryStart < 0) return applyRanges(raw, ranges);
+  if (queryStart < 0) return ranges;
   const fragmentStart = view.text.indexOf("#", queryStart + 1);
   const queryEnd = fragmentStart < 0 ? view.text.length : fragmentStart;
   let segmentStart = queryStart + 1;
@@ -97,7 +99,7 @@ function redactUrl(raw: string): string {
     const equals = view.text.indexOf("=", segmentStart);
     if (equals >= segmentStart && equals < segmentEnd) {
       const field = queryField(view.text.slice(segmentStart, equals));
-      if (field === undefined) return "[REDACTED URL]";
+      if (field === undefined) return undefined;
       if (isSecretField(field) || SIGNED_URL_FIELD.test(field)) {
         const rawStart = view.rawIndexes[equals] + 1;
         const rawEnd = segmentEnd < view.text.length ? view.rawIndexes[segmentEnd] : raw.length;
@@ -107,12 +109,11 @@ function redactUrl(raw: string): string {
     if (segmentEnd === queryEnd) break;
     segmentStart = segmentEnd + 1;
   }
-  return applyRanges(raw, ranges);
+  return ranges;
 }
 
-function redactUrls(text: string): string {
+function* urlRanges(text: string): Generator<[number, number]> {
   const startPattern = /\b[a-z][a-z0-9+.-]*:\/\/|(?<![^\s"'=(])(?:\/|\.{1,2}\/)(?=[^\s"'<>|{}]*\?)/gi;
-  let result = "", cursor = 0;
   for (let match = startPattern.exec(text); match; match = startPattern.exec(text)) {
     const start = match.index;
     const outerQuote = start > 0 && (text[start - 1] === "'" || text[start - 1] === '"') ? text[start - 1] : undefined;
@@ -132,9 +133,49 @@ function redactUrls(text: string): string {
       if (!quote && (/\s/.test(char) || /[<>|{}]/.test(char))) break;
     }
     while (end > start && /[,.!\])]/.test(text[end - 1])) end--;
-    result += text.slice(cursor, start) + redactUrl(text.slice(start, end));
-    cursor = end;
+    yield [start, end];
     startPattern.lastIndex = Math.max(end, match.index + match[0].length);
+  }
+}
+
+function redactUrls(text: string): string {
+  let result = "", cursor = 0;
+  for (const [start, end] of urlRanges(text)) {
+    const raw = text.slice(start, end);
+    const ranges = urlRedactionRanges(raw);
+    result += text.slice(cursor, start) + (ranges ? applyRanges(raw, ranges) : "[REDACTED URL]");
+    cursor = end;
+  }
+  return result + text.slice(cursor);
+}
+
+function redactedUrlFragmentStarts(text: string): Set<number> {
+  const starts = new Set<number>();
+  for (const [start, end] of urlRanges(text)) {
+    const raw = text.slice(start, end);
+    const lastRedaction = urlRedactionRanges(raw)?.at(-1);
+    if (!lastRedaction) continue;
+    const [valueStart, valueEnd] = lastRedaction;
+    if (raw[valueEnd] === "#" && raw.slice(valueStart, valueEnd) === REDACTED) {
+      starts.add(start + valueEnd);
+    }
+  }
+  return starts;
+}
+
+function redactAssignmentValues(text: string, pattern: RegExp): string {
+  let fragmentStarts: Set<number> | undefined;
+  let result = "", cursor = 0;
+  for (let match = pattern.exec(text); match; match = pattern.exec(text)) {
+    const valueStart = match.index + match[1].length;
+    const fragmentStart = valueStart + REDACTED.length;
+    // Let the assignment pattern scan the fragment separately from the query value.
+    if (pattern.lastIndex > fragmentStart && text.startsWith(REDACTED + "#", valueStart)
+      && (fragmentStarts ??= redactedUrlFragmentStarts(text)).has(fragmentStart)) {
+      pattern.lastIndex = fragmentStart;
+    }
+    result += text.slice(cursor, valueStart) + REDACTED;
+    cursor = pattern.lastIndex;
   }
   return result + text.slice(cursor);
 }
@@ -423,7 +464,9 @@ export function redactString(s: string): string {
     (whole, option: string, value: string) => /[:"']/.test(value) ? `${option}[REDACTED]` : whole);
   out = redactUrls(redactCookieHeaders(out));
   out = redactShellEncodedUrl(out);
-  for (const [re, rep] of PATTERNS) out = out.replace(re, rep);
+  for (const [pattern, replacement] of PATTERNS) {
+    out = typeof replacement === "string" ? out.replace(pattern, replacement) : replacement(out, pattern);
+  }
   if (s.includes("&") && s.includes("*")) {
     const before = yamlReferences(s);
     const after = yamlReferences(out);
