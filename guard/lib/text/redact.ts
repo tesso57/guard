@@ -1,4 +1,6 @@
-const PATTERNS: [RegExp, string][] = [
+const REDACTED = "[REDACTED]";
+
+const PATTERNS: [RegExp, string | typeof redactAssignmentValues][] = [
   [/-----BEGIN PGP PRIVATE KEY BLOCK-----[\s\S]*?(-----END PGP PRIVATE KEY BLOCK-----|$)/g, "[REDACTED PGP PRIVATE KEY]"],
   [/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----|$)/g, "[REDACTED PRIVATE KEY]"],
   [/AGE-SECRET-KEY-(?:PQ-)?1[A-Z0-9]{20,}/gi, "[REDACTED age identity]"],
@@ -10,23 +12,195 @@ const PATTERNS: [RegExp, string][] = [
   [/AIza[0-9A-Za-z_-]{35}/g, "[REDACTED google key]"],
   [/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g, "[REDACTED jwt]"],
   [/\b(npm_[A-Za-z0-9]{30,}|glpat-[A-Za-z0-9_-]{20,})/g, "[REDACTED token]"],
-  [/((?:^|[\s;&|])(?:[a-z_][a-z0-9_]*)?(?:password|passwd|passphrase|secret|token|api_?key|access_?key|private_?key|credentials?|authorization|auth)(?:_(?:value|hash|digest))?=)(?:\\[\s\S]|"(?:\\[\s\S]|[^"\\])*(?:"|$)|'(?:\\[\s\S]|[^'\\])*(?:'|$)|[^\s"'\\&;|])+/gi, "$1[REDACTED]"],
+  [/((?:^|[\s;&|])(?:[a-z_][a-z0-9_]*)?(?:password|passwd|passphrase|secret|token|api_?key|access_?key|private_?key|credentials?|authorization|auth)(?:_(?:value|hash|digest))?=)(?:\\[\s\S]|"(?:\\[\s\S]|[^"\\])*(?:"|$)|'(?:\\[\s\S]|[^'\\])*(?:'|$)|[^\s"'\\&;|])+/gi, redactAssignmentValues],
   [/(--(?:[a-z0-9]+[-_])*(?:password|passwd|passphrase|pass|token|secret|api-?key|access-?key|private-?key|credentials?|authorization|auth)(?:[-_](?:value|hash|digest))?(?:=|\s+))(?:\\[\s\S]|"(?:\\[\s\S]|[^"\\])*(?:"|$)|'(?:\\[\s\S]|[^'\\])*(?:'|$)|[^\s"'\\&;|])+/gi, "$1[REDACTED]"],
-  [/(authorization(?:[_-](?:value|hash|digest))?["']?\s*=\s*)(?:\\[\s\S]|"(?:\\[\s\S]|[^"\\])*(?:"|$)|'(?:\\[\s\S]|[^'\\])*(?:'|$)|[^\s"'\\&;|])+/gi, "$1[REDACTED]"],
+  [/(authorization(?:[_-](?:value|hash|digest))?["']?\s*=\s*)(?:\\[\s\S]|"(?:\\[\s\S]|[^"\\])*(?:"|$)|'(?:\\[\s\S]|[^'\\])*(?:'|$)|[^\s"'\\&;|])+/gi, redactAssignmentValues],
   [/((?:password|passwd|passphrase|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credentials?|auth)(?:[_-](?:value|hash|digest))?["']?\s*[:=]\s*)("(?:\\[\s\S]|[^"\\])*(?:"|$)|'(?:\\[\s\S]|[^'\\])*(?:'|$))/gi, '$1"[REDACTED]"'],
-  [/((?:password|passwd|passphrase|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credentials?|auth)(?:[_-](?:value|hash|digest))?["']?\s*[:=]\s*["']?)(?:\\[\s\S]|[^\s"'\\&;|])+/gi, "$1[REDACTED]"],
+  [/((?:password|passwd|passphrase|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credentials?|auth)(?:[_-](?:value|hash|digest))?["']?\s*[:=]\s*["']?)(?:\\[\s\S]|[^\s"'\\&;|])+/gi, redactAssignmentValues],
   [/\b(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{8,}/g, "[REDACTED stripe key]"],
   [/\bhf_[A-Za-z0-9]{20,}/g, "[REDACTED hf token]"],
-  [/(aws_secret_access_key\s*[=: ]\s*)[^\s"']+/gi, "$1[REDACTED]"],
+  [/(aws_secret_access_key\s*[=: ]\s*)[^\s"']+/gi, redactAssignmentValues],
   [/(:\/\/[^\s:/@]+:)[^\s@/]+@/g, "$1[REDACTED]@"],
 ];
 
-const SECRET_FIELD = /^(?:[a-z0-9]+_)*(?:password|passwd|passphrase|secret|token|api_?key|access_?key|private_?key|authorization|auth|credential|credentials)(?:_(?:value|hash|digest))?$/i;
+const SECRET_FIELD = /^(?:[a-z0-9]+_)*(?:password|passwd|passphrase|secret|token|api_?key|access_?key|private_?key|authorization|auth|credential|credentials|cookie|set_cookie)(?:_(?:value|hash|digest))?$/i;
 
 const normalizeField = (key: string) => key.trim().replace(/([a-z0-9])([A-Z])/g, "$1_$2").replace(/[-.\s]+/g, "_");
 const isSecretField = (key: string) => SECRET_FIELD.test(normalizeField(key));
+const COOKIE_FIELD = /^(?:cookie|set_cookie)$/i;
+const SIGNED_URL_FIELD = /^(?:sig|signature|jwt|policy|key_pair_id|google_access_id|x_amz_signature|x_amz_credential|x_amz_security_token|x_goog_signature|x_goog_credential)$/i;
+const isCookieField = (key: string) => COOKIE_FIELD.test(normalizeField(key));
 const DESCRIPTOR_FIELD = /^(?:name|key|field|header|(?:header|field|parameter|param|key)_name)$/i;
 const VALUE_FIELD = /^(?:(?:header|field|parameter|param|key)_)?(?:value|values|content|data|raw)(?:_value)?$/i;
+
+type ShellView = { text: string; rawIndexes: number[] };
+
+function shellView(raw: string): ShellView {
+  let text = "";
+  const rawIndexes: number[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    if (raw[i] === "\\" && i + 1 < raw.length) i++;
+    else if (raw[i] === "'" || raw[i] === '"') continue;
+    text += raw[i];
+    rawIndexes.push(i);
+  }
+  return { text, rawIndexes };
+}
+
+function queryField(raw: string): string | undefined {
+  let decoded = raw.replace(/\+/g, " ");
+  for (let pass = 0; pass < 3; pass++) {
+    let next: string;
+    try { next = decodeURIComponent(decoded); } catch { return undefined; }
+    if (next === decoded) return normalizeField(decoded);
+    decoded = next;
+  }
+  return /%[0-9a-f]{2}/i.test(decoded) ? undefined : normalizeField(decoded);
+}
+
+function applyRanges(raw: string, ranges: [number, number][]): string {
+  if (!ranges.length) return raw;
+  ranges.sort((a, b) => a[0] - b[0]);
+  let result = "", cursor = 0;
+  for (const [start, end] of ranges) {
+    if (start < cursor) continue;
+    result += raw.slice(cursor, start) + REDACTED;
+    cursor = end;
+  }
+  return result + raw.slice(cursor);
+}
+
+function urlRedactionRanges(raw: string): [number, number][] | undefined {
+  const view = shellView(raw);
+  const ranges: [number, number][] = [];
+  const schemeMarker = view.text.indexOf("://");
+  const authorityStart = schemeMarker >= 0 ? schemeMarker + 3 : view.text.startsWith("//") ? 2 : undefined;
+  let authorityEnd = authorityStart ?? 0;
+  if (authorityStart !== undefined) {
+    authorityEnd = view.text.length;
+    for (const separator of ["/", "?", "#"]) {
+      const index = view.text.indexOf(separator, authorityStart);
+      if (index >= 0) authorityEnd = Math.min(authorityEnd, index);
+    }
+    const userinfoEnd = view.text.lastIndexOf("@", authorityEnd - 1);
+    if (userinfoEnd >= authorityStart) {
+      ranges.push([view.rawIndexes[authorityStart], view.rawIndexes[userinfoEnd]]);
+    }
+  }
+
+  const queryStart = view.text.indexOf("?", authorityEnd);
+  if (queryStart < 0) return ranges;
+  const fragmentStart = view.text.indexOf("#", queryStart + 1);
+  const queryEnd = fragmentStart < 0 ? view.text.length : fragmentStart;
+  let segmentStart = queryStart + 1;
+  while (segmentStart <= queryEnd) {
+    let segmentEnd = segmentStart;
+    while (segmentEnd < queryEnd && view.text[segmentEnd] !== "&" && view.text[segmentEnd] !== ";") segmentEnd++;
+    const equals = view.text.indexOf("=", segmentStart);
+    if (equals >= segmentStart && equals < segmentEnd) {
+      const field = queryField(view.text.slice(segmentStart, equals));
+      if (field === undefined) return undefined;
+      if (isSecretField(field) || SIGNED_URL_FIELD.test(field)) {
+        const rawStart = view.rawIndexes[equals] + 1;
+        const rawEnd = segmentEnd < view.text.length ? view.rawIndexes[segmentEnd] : raw.length;
+        ranges.push([rawStart, rawEnd]);
+      }
+    }
+    if (segmentEnd === queryEnd) break;
+    segmentStart = segmentEnd + 1;
+  }
+  return ranges;
+}
+
+function* urlRanges(text: string): Generator<[number, number]> {
+  const startPattern = /\b[a-z][a-z0-9+.-]*:\/\/|(?<![^\s"'=(])(?:\/|\.{1,2}\/)(?=[^\s"'<>|{}]*\?)/gi;
+  for (let match = startPattern.exec(text); match; match = startPattern.exec(text)) {
+    const start = match.index;
+    const outerQuote = start > 0 && (text[start - 1] === "'" || text[start - 1] === '"') ? text[start - 1] : undefined;
+    let quote: string | undefined;
+    let end = start;
+    for (; end < text.length; end++) {
+      const char = text[end];
+      if (char === "\\" && end + 1 < text.length) { end++; continue; }
+      if (outerQuote) {
+        if (char === outerQuote) break;
+        continue;
+      }
+      if (char === "'" || char === '"') {
+        quote = quote === char ? undefined : quote ?? char;
+        continue;
+      }
+      if (!quote && (/\s/.test(char) || /[<>|{}]/.test(char))) break;
+    }
+    while (end > start && /[,.!\])]/.test(text[end - 1])) end--;
+    yield [start, end];
+    startPattern.lastIndex = Math.max(end, match.index + match[0].length);
+  }
+}
+
+function redactUrls(text: string): string {
+  let result = "", cursor = 0;
+  for (const [start, end] of urlRanges(text)) {
+    const raw = text.slice(start, end);
+    const ranges = urlRedactionRanges(raw);
+    result += text.slice(cursor, start) + (ranges ? applyRanges(raw, ranges) : "[REDACTED URL]");
+    cursor = end;
+  }
+  return result + text.slice(cursor);
+}
+
+function redactedUrlFragmentStarts(text: string): Set<number> {
+  const starts = new Set<number>();
+  for (const [start, end] of urlRanges(text)) {
+    const raw = text.slice(start, end);
+    const lastRedaction = urlRedactionRanges(raw)?.at(-1);
+    if (!lastRedaction) continue;
+    const [valueStart, valueEnd] = lastRedaction;
+    if (raw[valueEnd] === "#" && raw.slice(valueStart, valueEnd) === REDACTED) {
+      starts.add(start + valueEnd);
+    }
+  }
+  return starts;
+}
+
+function redactAssignmentValues(text: string, pattern: RegExp): string {
+  let fragmentStarts: Set<number> | undefined;
+  let result = "", cursor = 0;
+  for (let match = pattern.exec(text); match; match = pattern.exec(text)) {
+    const valueStart = match.index + match[1].length;
+    const fragmentStart = valueStart + REDACTED.length;
+    // Let the assignment pattern scan the fragment separately from the query value.
+    if (pattern.lastIndex > fragmentStart && text.startsWith(REDACTED + "#", valueStart)
+      && (fragmentStarts ??= redactedUrlFragmentStarts(text)).has(fragmentStart)) {
+      pattern.lastIndex = fragmentStart;
+    }
+    result += text.slice(cursor, valueStart) + REDACTED;
+    cursor = pattern.lastIndex;
+  }
+  return result + text.slice(cursor);
+}
+
+function redactShellEncodedUrl(text: string): string {
+  const normalized = shellView(text).text;
+  if (normalized === text || redactUrls(normalized) === normalized) return text;
+  return "[REDACTED SHELL-ENCODED URL]";
+}
+
+function redactCookieHeaders(text: string): string {
+  let out = text.replace(/'(\s*(?:set-cookie|cookie)[\t ]*:[\t ]*)(?:\\[\s\S]|[^'\\])*(?:'|$)|"(\s*(?:set-cookie|cookie)[\t ]*:[\t ]*)(?:\\[\s\S]|[^"\\])*(?:"|$)/gi,
+    (_whole, single: string | undefined, double: string | undefined) =>
+      single !== undefined ? `'${single}[REDACTED]'` : `"${double}[REDACTED]"`);
+  out = out.replace(/(^|[\r\n])([\t ]*(?:set-cookie|cookie)[\t ]*:[\t ]*)[^\r\n]*/gi, "$1$2[REDACTED]");
+  out = out.replace(/(^|[\s;&|])((?:-[Hh][\t ]*|--header(?:=|[\t ]+))(?:set-cookie|cookie)[\t ]*:[\t ]*)[^\s;&|]+/gi,
+    "$1$2[REDACTED]");
+  const view = shellView(out);
+  for (const match of view.text.matchAll(/\b(?:set-cookie|cookie)[\t ]*:[\t ]*(?!\[REDACTED\])\S/gi)) {
+    const colon = view.text.indexOf(":", match.index);
+    const rawName = out.slice(view.rawIndexes[match.index], view.rawIndexes[colon]);
+    if (/["'\\]/.test(rawName)) return "[REDACTED COOKIE HEADER]";
+  }
+  return out;
+}
 
 function yamlKey(double: string | undefined, single: string | undefined, plain: string | undefined): string | undefined {
   if (double !== undefined) {
@@ -288,7 +462,11 @@ export function redactString(s: string): string {
       single !== undefined ? `'${single}[REDACTED]'` : double !== undefined ? `"${double}[REDACTED]"` : `${raw} [REDACTED]`);
   out = out.replace(/((?:^|\s)(?:-[uU]\s*|--(?:proxy-)?user(?:=|\s+)))((?:\\[\s\S]|"(?:\\[\s\S]|[^"\\])*(?:"|$)|'(?:\\[\s\S]|[^'\\])*(?:'|$)|[^\s"'\\&;|])+)/g,
     (whole, option: string, value: string) => /[:"']/.test(value) ? `${option}[REDACTED]` : whole);
-  for (const [re, rep] of PATTERNS) out = out.replace(re, rep);
+  out = redactUrls(redactCookieHeaders(out));
+  out = redactShellEncodedUrl(out);
+  for (const [pattern, replacement] of PATTERNS) {
+    out = typeof replacement === "string" ? out.replace(pattern, replacement) : replacement(out, pattern);
+  }
   if (s.includes("&") && s.includes("*")) {
     const before = yamlReferences(s);
     const after = yamlReferences(out);
@@ -309,7 +487,12 @@ export function uniqueKey(obj: Record<string, unknown>, key: string, nextIndexes
 
 export function redact<T>(v: T): T {
   if (typeof v === "string") return redactString(v) as T;
-  if (Array.isArray(v)) return v.map(redact) as T;
+  if (Array.isArray(v)) {
+    if (v.length === 2 && typeof v[0] === "string" && isCookieField(v[0])) {
+      return [redact(v[0]), v[1] == null ? v[1] : "[REDACTED]"] as T;
+    }
+    return v.map(redact) as T;
+  }
   if (v && typeof v === "object") {
     const out: Record<string, unknown> = Object.create(null);
     const nextIndexes = new Map<string, number>();

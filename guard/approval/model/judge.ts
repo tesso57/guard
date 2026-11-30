@@ -118,6 +118,7 @@ export function buildRequest(cfg: Pick<Config, "api" | "context">, call: ToolCal
   const state = { truncated: !!call.context.history.incomplete || !!call.context.attachments.incomplete, redacted: !!call.context.inputWithheld };
   const usedCallIds = new Set(["guard-context"]);
   const callId = (id: string) => {
+    if (redactString(id) !== id) state.redacted = true;
     const base = safeCallId(id);
     let candidate = base;
     for (let suffix = 2; usedCallIds.has(candidate); suffix++) {
@@ -132,27 +133,35 @@ export function buildRequest(cfg: Pick<Config, "api" | "context">, call: ToolCal
     if (relevant && JSON.stringify(masked) !== JSON.stringify(v)) state.redacted = true;
     return clip(masked, limit, state);
   };
+  const requestName = (name: string) => {
+    if (redactString(name) !== name) state.redacted = true;
+    return safeName(name);
+  };
   const items: unknown[] = [{ role: "developer", content: DEVELOPER }];
   const askQuestions = appendUserMessages(items, call.context.userMessages, prep, state);
   for (const h of call.context.history.calls) {
-    if (redactString(h.name) !== h.name) state.redacted = true;
-    items.push({ type: "function_call", call_id: callId(h.id), name: safeName(h.name), arguments: JSON.stringify(prep(h.input, true, 2000)), status: "completed" });
+    items.push({ type: "function_call", call_id: callId(h.id), name: requestName(h.name), arguments: JSON.stringify(prep(h.input, true, 2000)), status: "completed" });
   }
   const files = prepareAttachments(call.context.attachments.files, prep, state);
   items.push({ type: "function_call", call_id: "guard-context", name: "guard_collect_context", arguments: "{}", status: "completed" });
   items.push({ type: "function_call_output", call_id: "guard-context", output: JSON.stringify({
     cwd: prep(call.context.cwd, true), files, ...(askQuestions.length ? { questionsAskedByAssistant: askQuestions } : {}),
     ...(call.context.peers?.length ? { concurrentCalls: call.context.peers.map(call => ({
-      tool: safeName(call.name), arguments: prep(call.input, true, 2000),
+      tool: requestName(call.name), arguments: prep(call.input, true, 2000),
     })) } : {}),
     ...(call.context.executionSettings?.length ? { executionSettings: call.context.executionSettings } : {}),
   }) });
-  if (redactString(call.name) !== call.name) state.redacted = true;
-  items.push({ type: "function_call", call_id: callId(call.id), name: safeName(call.name), arguments: JSON.stringify(prep(call.context.input, true)), status: "in_progress" });
+  items.push({ type: "function_call", call_id: callId(call.id), name: requestName(call.name), arguments: JSON.stringify(prep(call.context.input, true)), status: "in_progress" });
 
   const body: Record<string, unknown> = { model: cfg.api.model, input: items, questions: QUESTIONS };
-  if (call.context.sessionId) body.prompt_cache_key = `guard:${redactString(call.context.sessionId)}`.slice(0, 64);
-  return { body, ...state };
+  if (call.context.sessionId) {
+    const sessionId = redactString(call.context.sessionId);
+    if (sessionId !== call.context.sessionId) state.redacted = true;
+    body.prompt_cache_key = `guard:${sessionId}`.slice(0, 64);
+  }
+  const finalBody = redact(body);
+  if (JSON.stringify(finalBody) !== JSON.stringify(body)) state.redacted = true;
+  return { body: finalBody, ...state };
 }
 
 function probability(value: unknown): value is number {
